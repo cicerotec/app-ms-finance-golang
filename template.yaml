@@ -1,0 +1,188 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Finance App - Backend (Go + Lambda + DynamoDB)
+
+Globals:
+  Function:
+    Runtime: provided.al2023
+    Architectures: [arm64]
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        JWT_SECRET: !Ref JWTSecret
+        TABLE_NAME: !Ref FinanceTable
+
+Parameters:
+  JWTSecret:
+    Type: String
+    NoEcho: true
+    Default: "change-me-in-production"
+  Stage:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, staging, prod]
+
+Resources:
+  # ─── DynamoDB ──────────────────────────────────────────────────────────────
+  FinanceTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FinanceApp
+      BillingMode: PAY_PER_REQUEST
+      TableClass: STANDARD
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: EmailIndex
+          KeySchema:
+            - AttributeName: email
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  # ─── Lambda ────────────────────────────────────────────────────────────────
+  FinanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub finance-app-${Stage}
+      CodeUri: .build/
+      Handler: bootstrap
+      Description: Finance App API Handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FinanceTable
+      Events:
+        # Auth
+        Register:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /auth/register
+            Method: POST
+        Login:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /auth/login
+            Method: POST
+        # Transactions
+        ListTransactions:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /transactions
+            Method: GET
+        CreateTransaction:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /transactions
+            Method: POST
+        DeleteTransaction:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /transactions/{id}
+            Method: DELETE
+        # Investments
+        ListInvestments:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /investments
+            Method: GET
+        CreateInvestment:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /investments
+            Method: POST
+        DeleteInvestment:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /investments/{id}
+            Method: DELETE
+        # Goals
+        ListGoals:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /goals
+            Method: GET
+        CreateGoal:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /goals
+            Method: POST
+        UpdateGoalProgress:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /goals/{id}/progress
+            Method: PUT
+        # Budgets
+        ListBudgets:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /budgets
+            Method: GET
+        CreateBudget:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /budgets
+            Method: POST
+        # Summary
+        GetSummary:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /summary
+            Method: GET
+        # CORS preflight
+        OptionsAll:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FinanceApi
+            Path: /{proxy+}
+            Method: OPTIONS
+
+  # ─── API Gateway ───────────────────────────────────────────────────────────
+  FinanceApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub finance-app-api-${Stage}
+      StageName: !Ref Stage
+      Cors:
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+      Auth:
+        DefaultAuthorizer: NONE
+
+Outputs:
+  ApiUrl:
+    Description: "API Gateway endpoint URL"
+    Value: !Sub "https://${FinanceApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}"
+  TableName:
+    Description: "DynamoDB Table Name"
+    Value: !Ref FinanceTable
+  FunctionArn:
+    Description: "Lambda Function ARN"
+    Value: !GetAtt FinanceFunction.Arn
